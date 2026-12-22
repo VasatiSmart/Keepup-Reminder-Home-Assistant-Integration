@@ -1,0 +1,497 @@
+get_reminders:
+  name: Get Reminders
+  description: >
+    Fetch reminders from the KeepUp Reminder backend and fire an event with the results.
+    All filters are case-insensitive. You may use names or IDs for people/tags.
+  fields:
+    person_ids:
+      name: Person IDs or Names
+      description: >
+        List of person IDs or names (case-insensitive, comma-separated or list) to filter reminders.
+        Example: ["bruce", "betty", 2]
+      example: "[1, 2, 'bruce']"
+      required: false
+      selector:
+        object: {}
+    tag_ids:
+      name: Tag IDs or Names
+      description: >
+        List of tag IDs or names (case-insensitive, comma-separated or list) to filter reminders.
+        Example: ["urgent", 3]
+      example: "[1, 'urgent', 3]"
+      required: false
+      selector:
+        object: {}
+    priority:
+      name: Priority
+      description: "Filter by priority (case-insensitive, synonyms allowed: high/urgent/important, normal/medium, low/minor)."
+      example: "high"
+      required: false
+      selector:
+        text: {}
+    order_by:
+      name: Order By
+      description: "Field to order reminders by (due_soonest, due_latest, priority_high, priority_low, created_at, random)."
+      example: "due_soonest"
+      required: false
+      selector:
+        text: {}
+    action_id:
+      name: Event Action ID
+      description: "Optional routing ID included in the keepup_reminder_reminders event so listeners can accept only events intended for them."
+      example: "keepup.mobile_filtered_notifications"
+      required: false
+      selector:
+        text: {}
+    limit:
+      name: Limit
+      description: "Maximum number of reminders to return (default: 100)."
+      example: 10
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 1000
+          step: 1
+          mode: box
+    skip:
+      name: Skip
+      description: "Number of reminders to skip (for pagination, default: 0)."
+      example: 0
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 1
+          mode: box
+    no_tags:
+      name: No Tags
+      description: "Only reminders with no tags."
+      example: false
+      required: false
+      selector:
+        boolean: {}
+    no_people:
+      name: No People
+      description: "Only reminders with no people."
+      example: false
+      required: false
+      selector:
+        boolean: {}
+    no_due_date:
+      name: No Due Date
+      description: "Only reminders with no due date."
+      example: false
+      required: false
+      selector:
+        boolean: {}
+    date_start:
+      name: Date Start
+      description: "Start date for filtering reminders (ISO format, e.g. 2025-07-01T00:00:00Z)."
+      example: "2025-07-01"
+      required: false
+      selector:
+        text: {}
+    date_end:
+      name: Date End
+      description: "End date for filtering reminders (ISO format)."
+      example: "2025-07-31"
+      required: false
+      selector:
+        text: {}
+    search:
+      name: Search
+      description: "Free-text search (case-insensitive, matches title, description, or long description)."
+      example: "groceries"
+      required: false
+      selector:
+        text: {}
+    is_recurring:
+      name: Is Recurring
+      description: "Filter by recurring reminders (true/false)."
+      example: true
+      required: false
+      selector:
+        boolean: {}
+    has_followup:
+      name: Has Follow-up
+      description: "Filter by reminders with follow-up (true/false)."
+      example: false
+      required: false
+      selector:
+        boolean: {}
+    color:
+      name: Color
+      description: "Filter by color (case-insensitive, e.g. '#FF6F1F' or 'red')."
+      example: "#FF6F1F"
+      required: false
+      selector:
+        text: {}
+
+get_next_reminder:
+  name: Get Next Reminder
+  description: >
+    Fetch the next upcoming reminder(s) for a person (by name or ID, case-insensitive) as a human-readable string (title and due date/time in American 12-hour format). If 'count' is greater than 1, returns a list of the next [count] reminders in order. Fires an event with the result.
+  fields:
+    person:
+      name: Person
+      description: "Person name or ID (case-insensitive). Example: 'bruce' or 1."
+      example: "bruce"
+      required: true
+      selector:
+        text: {}
+    count:
+      name: Count
+      description: "Number of upcoming reminders to return (default 1). If greater than 1, returns a list."
+      example: 3
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box 
+
+add_reminder_natural:
+  name: Add Reminder (Natural Language)
+  description: >
+    Add a new reminder by entering a plain English command. The text will be parsed and the reminder will be created automatically using the KeepUp Reminder backend. Useful for automations, scripts, and voice assistants.
+  fields:
+    text:
+      name: Reminder Text
+      description: Enter your reminder in plain English (e.g., "Remind Jamie about noodles tomorrow at 5pm").
+      required: true
+      example: "Remind Jamie about noodles tomorrow at 5pm"
+      selector:
+        text: {}
+
+format_datetime:
+  name: Format Date and Time
+  description: Format an ISO datetime in a selected IANA timezone or Home Assistant's configured timezone.
+  fields:
+    datetime:
+      name: Date and time
+      description: ISO 8601 datetime; offset-free values are interpreted as UTC.
+      required: true
+      selector:
+        text: {}
+    date_format:
+      name: Date format
+      description: Python strftime format string.
+      required: false
+      example: "%b %d, %I:%M %p"
+      selector:
+        text: {}
+    timezone:
+      name: Timezone
+      description: IANA timezone name, such as America/Chicago. Leave blank to use Home Assistant's configured timezone.
+      required: false
+      selector:
+        text: {}
+
+reconcile_calendar_events:
+  name: Reconcile Calendar Events
+  description: Mark imported reminders completed when their source events disappear from a successfully scanned window.
+  fields:
+    external_source:
+      name: Source calendar
+      required: true
+      selector:
+        text: {}
+    external_ids:
+      name: Current event IDs (JSON array)
+      description: JSON array of event IDs returned by the calendar scan.
+      required: true
+      selector:
+        text: {}
+    window_start:
+      name: Reconciliation window start
+      description: ISO datetime, inclusive.
+      required: true
+      selector:
+        text: {}
+    window_end:
+      name: Reconciliation window end
+      description: ISO datetime, inclusive.
+      required: true
+      selector:
+        text: {}
+
+import_calendar_event:
+  name: Import Calendar Event
+  description: >
+    Create or update a reminder from an external Home Assistant calendar event.
+    Repeated imports with the same source and external ID update the existing
+    reminder instead of creating duplicates.
+  fields:
+    external_source:
+      name: External Source
+      description: "Source calendar entity ID, such as calendar.family."
+      required: true
+      selector:
+        text: {}
+    external_id:
+      name: External Event ID
+      description: "Stable event ID from the source calendar."
+      required: true
+      selector:
+        text: {}
+    title:
+      name: Title
+      required: true
+      selector:
+        text: {}
+    due_date:
+      name: Due Date
+      description: "ISO date/time used as the KeepUp reminder due date."
+      required: true
+      selector:
+        text: {}
+    description:
+      name: Description
+      required: false
+      selector:
+        text: {}
+    priority:
+      name: Priority
+      default: normal
+      selector:
+        select:
+          options:
+            - low
+            - normal
+            - high
+    tag_ids:
+      name: Tags
+      description: "KeepUp tag names or IDs, separated by commas."
+      required: false
+      selector:
+        text: {}
+    person_ids:
+      name: People
+      description: "KeepUp person names or IDs, separated by commas."
+      required: false
+      selector:
+        text: {}
+
+process_followup_reply:
+  name: Process Follow-up Reply
+  description: >
+    Parse a short follow-up reply for an in-progress reminder conversation and apply any returned updates back to the reminder.
+  fields:
+    conversation_id:
+      name: Conversation ID
+      description: The active Assist conversation ID tied to the pending reminder follow-up.
+      required: true
+      selector:
+        text: {}
+    text:
+      name: Reply Text
+      description: The user's short follow-up reply (for example, a due time or tags).
+      required: true
+      selector:
+        text: {}
+    missing_people:
+      name: Missing People
+      description: Whether the reminder still needs people assigned.
+      required: false
+      selector:
+        boolean: {}
+
+register_followup:
+  name: Register Follow-up
+  description: >
+    Store a pending reminder follow-up in the integration so a later short Assist reply can be routed back to the correct reminder.
+  fields:
+    conversation_id:
+      name: Conversation ID
+      required: true
+      selector:
+        text: {}
+    reminder_id:
+      name: Reminder ID
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    missing_due_date:
+      name: Missing Due Date
+      required: false
+      selector:
+        boolean: {}
+    missing_tags:
+      name: Missing Tags
+      required: false
+      selector:
+        boolean: {}
+    missing_people:
+      name: Missing People
+      required: false
+      selector:
+        boolean: {}
+    allow_title_correction:
+      name: Allow Title Correction
+      description: Allow explicit corrections such as "change it to buy milk."
+      required: false
+      selector:
+        boolean: {}
+    single_turn:
+      name: Single-turn Review
+      description: Close the review after the first successful correction or addition.
+      required: false
+      selector:
+        boolean: {}
+
+has_pending_followup:
+  name: Has Pending Follow-up
+  description: >
+    Check whether the given conversation id currently has an active pending reminder follow-up.
+  fields:
+    conversation_id:
+      name: Conversation ID
+      required: true
+      selector:
+        text: {}
+
+clear_followup:
+  name: Clear Follow-up
+  description: >
+    Remove an active pending reminder follow-up so skipped Assist prompts do not linger.
+  fields:
+    conversation_id:
+      name: Conversation ID
+      required: false
+      selector:
+        text: {}
+    reminder_id:
+      name: Reminder ID
+      required: false
+      selector:
+        number:
+          min: 1
+          mode: box
+
+trigger_reminder_due:
+  name: Trigger Reminder Due
+  description: >
+    Manually trigger a reminder due event for testing or blueprint workflows. This proxies the backend reminder-due endpoint through the Home Assistant integration.
+  fields:
+    reminder_id:
+      name: Reminder ID
+      description: "The ID of the reminder to trigger."
+      required: true
+      example: 123
+      selector:
+        number:
+          min: 1
+          mode: box
+
+update_random_reminders:
+  name: Update Random Reminders
+  description: >
+    Update the Random Reminders sensor with a new random selection of 10 reminders. This does not update automatically and must be called manually or from an automation/script.
+
+manage_reminder:
+  name: Manage Reminder
+  description: >
+    Manage a reminder by completing, postponing, or updating it. You must provide the reminder id.
+  fields:
+    id:
+      name: Reminder ID
+      description: "The ID of the reminder to manage."
+      required: true
+      example: 123
+      selector:
+        number:
+          min: 1
+          mode: box
+    action:
+      name: Action
+      description: "The action to perform on the reminder."
+      required: false
+      default: "complete"
+      example: "complete"
+      selector:
+        select:
+          options:
+            - complete
+            - postpone
+            - update
+    expected_due_date:
+      name: Expected Due Date
+      description: "Original ISO due timestamp from the notification occurrence being completed; required for recurring reminders."
+      required: false
+      example: "2025-07-15T14:30:00Z"
+      selector:
+        text: {}
+    postpone_hours:
+      name: Postpone Hours
+      description: "Number of hours to postpone the reminder (only for postpone action)."
+      required: false
+      default: 1
+      example: 2
+      selector:
+        number:
+          min: 1
+          max: 168
+          step: 1
+          mode: box
+    title:
+      name: Title
+      description: "New title for the reminder (only for update action)."
+      required: false
+      example: "Updated reminder title"
+      selector:
+        text: {}
+    description:
+      name: Description
+      description: "New description for the reminder (only for update action)."
+      required: false
+      example: "Updated reminder description"
+      selector:
+        text: {}
+    priority:
+      name: Priority
+      description: "New priority for the reminder (only for update action)."
+      required: false
+      example: "high"
+      selector:
+        select:
+          options:
+            - low
+            - normal
+            - high
+    color:
+      name: Color
+      description: "New color for the reminder (only for update action)."
+      required: false
+      example: "#FF6F1F"
+      selector:
+        text: {}
+    due_date:
+      name: Due Date
+      description: "New due date for the reminder (only for update action, ISO format)."
+      required: false
+      example: "2025-07-15T14:30:00Z"
+      selector:
+        text: {}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

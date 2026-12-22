@@ -1,0 +1,52 @@
+{
+  "title": "KeepUp Reminder",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to KeepUp Reminder",
+        "description": "Choose the KeepUp backend address and how often Home Assistant should check for events.\n\n{help_text}",
+        "data": {
+          "url": "Backend URL or Ingress path",
+          "poll_interval": "Event polling interval (seconds)"
+        },
+        "data_description": {
+          "url": "For the add-on, use the complete Ingress path including its token. Direct LAN access is disabled by default; enabling expose_lan allows unauthenticated access from anyone who can reach the backend port.",
+          "poll_interval": "Time between backend event checks. Enter at least 1 second; the default is 2 seconds."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an HTTP or HTTPS backend URL, or an Ingress path beginning with /.",
+      "invalid_poll": "Enter a polling interval of at least 1 second as a whole number.",
+      "invalid_ingress": "Enter the complete Ingress path, including the token after /api/hassio_ingress/.",
+      "unauthorized": "The backend refused access. For the add-on, use the complete Ingress path. Direct LAN access requires expose_lan and exposes an unauthenticated port.",
+      "cannot_connect": "Could not connect to KeepUp. Check the backend address and that the backend is running."
+    },
+    "abort": {
+      "single_instance_allowed": "Only one KeepUp Reminder integration can be configured. Edit the existing integration's options to change its backend address."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "KeepUp Reminder options",
+        "description": "Update the KeepUp backend address or event polling interval.\n\n{help_text}",
+        "data": {
+          "url": "Backend URL or Ingress path",
+          "poll_interval": "Event polling interval (seconds)"
+        },
+        "data_description": {
+          "url": "For the add-on, use the complete Ingress path including its token. Direct LAN access is disabled by default; enabling expose_lan allows unauthenticated access from anyone who can reach the backend port.",
+          "poll_interval": "Time between backend event checks. Enter at least 1 second; the default is 2 seconds."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an HTTP or HTTPS backend URL, or an Ingress path beginning with /.",
+      "invalid_poll": "Enter a polling interval of at least 1 second as a whole number.",
+      "invalid_ingress": "Enter the complete Ingress path, including the token after /api/hassio_ingress/.",
+      "unauthorized": "The backend refused access. For the add-on, use the complete Ingress path. Direct LAN access requires expose_lan and exposes an unauthenticated port.",
+      "cannot_connect": "Could not connect to KeepUp. Check the backend address and that the backend is running."
+    }
+  }
+}
