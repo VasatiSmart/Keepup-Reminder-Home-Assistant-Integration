@@ -33,7 +33,7 @@ Setup/options perform a read-only `GET /server_time` check. Only one entry is al
 
 ## Other components and development
 
-- Apps: `https://github.com/vasatismart/Home-Assistant-Apps`
+- **Vasatismart's Home Assistant Apps**: `https://github.com/vasatismart/Home-Assistant-Apps`
 - Blueprints: `https://github.com/vasatismart/Keepup-Reminder-Home-Assistant-Blueprints`
 - [Detailed reference](docs/REFERENCE.md)
 - [Service/action fields](custom_components/keepup_reminder/services.yaml)
