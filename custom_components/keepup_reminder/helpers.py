@@ -46,6 +46,7 @@ except ImportError:  # pragma: no cover - fallback for smoke-test environments
 
 _LOGGER = logging.getLogger(__name__)
 _INGRESS_CLIENT_SESSION_KEY = "keepup_reminders_ingress_client_session"
+_INGRESS_SESSION_STATE_KEY = "keepup_reminders_ingress_session_state"
 
 
 def get_api_session(hass):
@@ -55,6 +56,7 @@ def get_api_session(hass):
 
 def close_api_session(hass) -> None:
     """Close and remove the dedicated Ingress client when the entry unloads."""
+    hass.data.pop(_INGRESS_SESSION_STATE_KEY, None)
     session = hass.data.pop(_INGRESS_CLIENT_SESSION_KEY, None)
     if session is not None and not session.closed:
         session.detach()
@@ -379,8 +381,50 @@ async def async_prepare_ingress_session(hass, base_url: str) -> None:
             {"ingress_session": ingress_session},
             response_url=URL(ingress_url),
         )
+        hass.data[_INGRESS_SESSION_STATE_KEY] = {
+            "session": ingress_session,
+            "base_url": base_url,
+        }
     except Exception as err:
         raise RuntimeError("Could not create an authenticated Home Assistant Ingress session") from err
+
+
+async def async_validate_ingress_session(hass) -> bool:
+    """Validate the Supervisor cookie and renew it when Supervisor no longer recognizes it."""
+    session_state = hass.data.get(_INGRESS_SESSION_STATE_KEY)
+    if not isinstance(session_state, dict):
+        return False
+
+    try:
+        from homeassistant.components.hassio.handler import get_supervisor_client
+
+        supervisor = get_supervisor_client(hass)
+        valid = await supervisor.ingress.validate_session(session_state["session"])
+        if valid is not False:
+            return False
+    except Exception:
+        _LOGGER.debug("KeepUp Ingress session is no longer valid; creating a new session")
+
+    await async_prepare_ingress_session(hass, session_state["base_url"])
+    return True
+
+
+async def async_check_backend(hass, base_url: str) -> None:
+    """Verify backend access before Home Assistant forwards setup to platforms."""
+    check_url = await normalize_api_url(base_url, "/server_time", hass)
+    session = get_api_session(hass)
+    try:
+        async with session.get(
+            check_url,
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as response:
+            if response.status != 200:
+                response_text = await response.text()
+                raise RuntimeError(
+                    f"KeepUp backend preflight returned HTTP {response.status}: {response_text}"
+                )
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise RuntimeError("Could not reach the KeepUp backend during setup") from err
 
 
 async def fetch_people_and_tags(hass, api_url: str):

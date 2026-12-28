@@ -46,6 +46,8 @@ from .helpers import (
     get_entry_poll_interval,
     get_entry_url,
     async_prepare_ingress_session,
+    async_check_backend,
+    async_validate_ingress_session,
     close_api_session,
     get_api_session as async_get_clientsession,
     normalize_backend_datetime_iso,
@@ -113,6 +115,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     try:
         await async_prepare_ingress_session(hass, configured_url)
+        await async_check_backend(hass, configured_url)
     except RuntimeError as err:
         raise ConfigEntryNotReady(str(err)) from err
     # Forward to configured platforms. Wrap in try/except to log setup failures
@@ -226,6 +229,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     remover = async_track_time_interval(hass, poll_backend_events, poll_interval)
     hass.data[DOMAIN].setdefault(entry.entry_id, {})['event_poller'] = remover
+
+    if configured_url.startswith("/api/hassio_ingress/"):
+        async def keep_ingress_session_alive(_now):
+            try:
+                if await async_validate_ingress_session(hass):
+                    _LOGGER.debug("Renewed KeepUp Home Assistant Ingress session")
+            except Exception as err:
+                _LOGGER.warning("Could not maintain KeepUp Home Assistant Ingress session: %s", err)
+
+        ingress_session_remover = async_track_time_interval(
+            hass,
+            keep_ingress_session_alive,
+            timedelta(seconds=50),
+        )
+        hass.data[DOMAIN].setdefault(entry.entry_id, {})['ingress_session_validator'] = ingress_session_remover
     # Do NOT listen for the same events that are fired below, to avoid recursion.
 
     # Register the manage_reminder service for actionable notification buttons
@@ -1024,7 +1042,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     remover()
                 except (TypeError, RuntimeError, AttributeError):
                     _LOGGER.debug("Error cancelling event poller", exc_info=True)
-            for sync_name in ('calendar_entity_sync', 'button_entity_sync', 'sensor_entity_sync', 'todo_entity_sync'):
+            for sync_name in ('calendar_entity_sync', 'button_entity_sync', 'sensor_entity_sync', 'todo_entity_sync', 'ingress_session_validator'):
                 sync_remover = info.get(sync_name)
                 if sync_remover:
                     try:
