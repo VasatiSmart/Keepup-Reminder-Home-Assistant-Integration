@@ -1,7 +1,7 @@
 {
   "domain": "keepup_reminder",
   "name": "KeepUp Reminder",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "documentation": "https://github.com/vasatismart/Keepup-Reminder-Home-Assistant-Integration",
   "issue_tracker": "https://github.com/vasatismart/Keepup-Reminder-Home-Assistant-Integration/issues",
   "codeowners": ["@vasatismart"],

@@ -423,6 +423,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         payload = {
             "external_source": call.data["external_source"],
             "external_id": call.data["external_id"],
+            "legacy_external_source": call.data.get("legacy_external_source"),
             "title": call.data["title"],
             "due_date": call.data["due_date"],
             "description": call.data.get("description"),
@@ -458,6 +459,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         schema=vol.Schema({
             vol.Required("external_source"): cv.string,
             vol.Required("external_id"): cv.string,
+            vol.Optional("legacy_external_source"): cv.string,
             vol.Required("title"): cv.string,
             vol.Required("due_date"): cv.string,
             vol.Optional("description"): vol.Any(cv.string, None),

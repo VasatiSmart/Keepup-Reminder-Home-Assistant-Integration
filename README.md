@@ -38,6 +38,8 @@ Setup/options perform a read-only `GET /server_time` check. Only one entry is al
 - [Detailed reference](docs/REFERENCE.md)
 - [Service/action fields](custom_components/keepup_reminder/services.yaml)
 
+The integration exposes dynamic **KeepUp Person Filter** and **KeepUp Tag Filter** sensors for blueprint entity selectors. Each carries the stable KeepUp ID and display name used to resolve selected people/tags to backend filters; legacy name-entry controls remain available for existing automations.
+
 The cross-repository regression suite is in `Home-Assistant-Apps/tests/`; keep the three repositories as siblings and follow that repository's development instructions. The tested integration runtime is Home Assistant 2026.12.3/Python 3.14; other versions and live device/notification delivery have not been established by those offline checks.
 
 ## License

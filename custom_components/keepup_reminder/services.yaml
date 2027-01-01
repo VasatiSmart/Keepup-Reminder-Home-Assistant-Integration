@@ -236,6 +236,12 @@ import_calendar_event:
       required: true
       selector:
         text: {}
+    legacy_external_source:
+      name: Legacy Source
+      description: "Optional previous source key used to adopt a reminder created before this calendar automation was instance-scoped."
+      required: false
+      selector:
+        text: {}
     title:
       name: Title
       required: true
