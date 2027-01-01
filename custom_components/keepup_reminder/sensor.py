@@ -126,15 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                 KeepUpTagSensor(coordinator, tag, "total", f"{tag['name']} Total", "mdi:format-list-numbered"),
             ])
     
-    filter_sensors = [
-        KeepUpFilterSensor(coordinator, "person", person)
-        for person in (coordinator.data or {}).get("people", [])
-    ] + [
-        KeepUpFilterSensor(coordinator, "tag", tag)
-        for tag in (coordinator.data or {}).get("tags", [])
-    ]
-
-    all_sensors = system_sensors + person_sensors + tag_sensors + filter_sensors
+    all_sensors = system_sensors + person_sensors + tag_sensors
     async_add_entities(all_sensors, update_before_add=True)
 
     async def sync_dynamic_sensors():
@@ -150,7 +142,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                     KeepUpPersonSensor(coordinator, person, "due_this_week", f"{person['name']} Due This Week", "mdi:calendar-week"),
                     KeepUpPersonSensor(coordinator, person, "total", f"{person['name']} Total", "mdi:format-list-numbered"),
                 ])
-                new_entities.append(KeepUpFilterSensor(coordinator, "person", person))
         for tag in data.get("tags", []):
             tid = str(tag.get("id"))
             if tid not in known_tags:
@@ -161,7 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                     KeepUpTagSensor(coordinator, tag, "due_this_week", f"{tag['name']} Due This Week", "mdi:calendar-week"),
                     KeepUpTagSensor(coordinator, tag, "total", f"{tag['name']} Total", "mdi:format-list-numbered"),
                 ])
-                new_entities.append(KeepUpFilterSensor(coordinator, "tag", tag))
+
         if new_entities:
             _LOGGER.info("[sensor] Adding %d new sensor entities", len(new_entities))
             async_add_entities(new_entities, update_before_add=True)
@@ -172,48 +163,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     remover = coordinator.async_add_listener(handle_coordinator_update)
     hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["sensor_entity_sync"] = remover
 
-
-class KeepUpFilterSensor(CoordinatorEntity, SensorEntity):
-    """Stable person/tag identity entity for blueprint entity selectors."""
-
-    def __init__(self, coordinator, filter_type, item):
-        super().__init__(coordinator)
-        self._filter_type = filter_type
-        self._item_id = item["id"]
-        self._item_name = item["name"]
-        self._attr_name = f"KeepUp {filter_type.title()} Filter: {self._item_name}"
-        self._attr_unique_id = f"keepup_filter_{filter_type}_{self._item_id}"
-        self._attr_icon = "mdi:account-filter" if filter_type == "person" else "mdi:tag-filter"
-
-    @property
-    def state(self):
-        return self._item_name
-
-    @property
-    def available(self):
-        data = self.coordinator.data or {}
-        collection = "people" if self._filter_type == "person" else "tags"
-        return any(
-            str(item.get("id")) == str(self._item_id)
-            for item in data.get(collection, [])
-        )
-
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {(DOMAIN, f"{self._filter_type}_filter_{self._item_id}")},
-            "name": self._attr_name,
-            "manufacturer": "KeepUp Reminder",
-            "model": f"KeepUp {self._filter_type.title()} Filter",
-        }
-
-    @property
-    def extra_state_attributes(self):
-        return {
-            "keepup_filter_type": self._filter_type,
-            "keepup_id": self._item_id,
-            "keepup_name": self._item_name,
-        }
 
 async def fetch_people_tags_and_reminders(hass, people_url, tags_url, reminders_url):
     """Fetch people, tags, and reminders for the coordinator."""

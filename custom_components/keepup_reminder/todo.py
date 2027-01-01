@@ -73,13 +73,18 @@ def _find_reminder_by_uid(reminders, uid):
     return None
 
 
-async def _require_todo_status(resp, expected, operation):
-    """Raise instead of treating an unsuccessful backend write as success."""
-    if resp.status != expected:
-        error_text = await resp.text()
-        raise RuntimeError(
-            f"Failed to {operation}: HTTP {resp.status} - {error_text}"
-        )
+async def _todo_write_request(session, method, url, expected_status, *, json_payload=None) -> tuple[int, str | None]:
+    """Send one write request and return its status plus any error response body."""
+    request_kwargs = {}
+    if json_payload is not None:
+        request_kwargs = {
+            "json": json_payload,
+            "headers": {"Content-Type": "application/json"},
+        }
+
+    async with getattr(session, method)(url, **request_kwargs) as resp:
+        error_text = await resp.text() if resp.status != expected_status else None
+        return resp.status, error_text
 
 
 def _merge_context_ids(existing_ids, fallback_id):
@@ -122,6 +127,17 @@ def _build_reminder_payload(item: TodoItem, *, existing=None, tag_id=None, perso
 def _deserialize_todo_due(value):
     """Convert backend due text into a Home Assistant-friendly datetime."""
     return parse_backend_datetime(value)
+
+
+def _reminder_to_todo_item(reminder):
+    """Convert a backend reminder dictionary into a Home Assistant todo item."""
+    return TodoItem(
+        summary=reminder.get('title', 'Untitled'),
+        uid=str(reminder.get('id')),
+        status="completed" if reminder.get('completed') else "needs_action",
+        description=reminder.get('description') or '',
+        due=_deserialize_todo_due(reminder.get('due_date')),
+    )
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback):
     """
@@ -414,28 +430,22 @@ class TagTodoListEntity(CoordinatorEntity, TodoListEntity):
         }
 
     @property
+    def extra_state_attributes(self):
+        """Expose the stable tag identity for blueprint selectors."""
+        return {
+            "keepup_filter_type": "tag",
+            "keepup_id": self._tag["id"],
+            "keepup_name": self._tag["name"],
+        }
+
+    @property
     def todo_items(self) -> list[TodoItem] | None:
         """Return the current list of TodoItem objects for this tag."""
         if self.coordinator.data is None:
             return None
         
         reminders = self.coordinator.data.get("tag_reminders", {}).get(self._tag['id'], [])
-        items = []
-        
-        for r in reminders:
-            summary = r.get('title', 'Untitled')
-            description = r.get('description') or ''
-            due_date = r.get('due_date')
-            item = TodoItem(
-                summary=summary,
-                uid=str(r.get('id')),
-                status="completed" if r.get('completed') else "needs_action",
-                description=description,
-                due=_deserialize_todo_due(due_date)
-            )
-            items.append(item)
-        
-        return items
+        return [_reminder_to_todo_item(reminder) for reminder in reminders]
 
     def _current_reminder(self, uid):
         """Look up the backend reminder represented by a todo item."""
@@ -448,17 +458,13 @@ class TagTodoListEntity(CoordinatorEntity, TodoListEntity):
         
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(
-                self._reminders_url,
-                json=reminder_data,
-                headers={"Content-Type": "application/json"},
-            ) as resp:
-                if resp.status == 201:
-                    pass
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to create reminder for {self._attr_name}: {resp.status} - {error_text}")
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error(f"Failed to create reminder for {self._attr_name}: {status} - {error_text}")
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception creating reminder for {self._attr_name}: {e}")
             raise RuntimeError("Failed to create reminder") from e
@@ -473,12 +479,12 @@ class TagTodoListEntity(CoordinatorEntity, TodoListEntity):
         
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(
-                f"{self._reminders_url}/{item.uid}",
-                json=reminder_data,
-                headers={"Content-Type": "application/json"},
-            ) as resp:
-                await _require_todo_status(resp, 200, f"update reminder {item.uid}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception updating reminder {item.uid} for {self._attr_name}: {e}")
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -491,8 +497,11 @@ class TagTodoListEntity(CoordinatorEntity, TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception deleting reminders for {self._attr_name}: {e}")
             raise RuntimeError("Failed to delete reminder") from e
@@ -527,28 +536,22 @@ class PersonTodoListEntity(CoordinatorEntity, TodoListEntity):
         }
 
     @property
+    def extra_state_attributes(self):
+        """Expose the stable person identity for blueprint selectors."""
+        return {
+            "keepup_filter_type": "person",
+            "keepup_id": self._person["id"],
+            "keepup_name": self._person["name"],
+        }
+
+    @property
     def todo_items(self) -> list[TodoItem] | None:
         """Return the current list of TodoItem objects for this person."""
         if self.coordinator.data is None:
             return None
         
         reminders = self.coordinator.data.get("person_reminders", {}).get(self._person['id'], [])
-        items = []
-        
-        for r in reminders:
-            summary = r.get('title', 'Untitled')
-            description = r.get('description') or ''
-            due_date = r.get('due_date')
-            item = TodoItem(
-                summary=summary,
-                uid=str(r.get('id')),
-                status="completed" if r.get('completed') else "needs_action",
-                description=description,
-                due=_deserialize_todo_due(due_date)
-            )
-            items.append(item)
-        
-        return items
+        return [_reminder_to_todo_item(reminder) for reminder in reminders]
 
     def _current_reminder(self, uid):
         """Look up the backend reminder represented by a todo item."""
@@ -561,17 +564,13 @@ class PersonTodoListEntity(CoordinatorEntity, TodoListEntity):
         
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(
-                self._reminders_url,
-                json=reminder_data,
-                headers={"Content-Type": "application/json"},
-            ) as resp:
-                if resp.status == 201:
-                    pass
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to create reminder for {self._attr_name}: {resp.status} - {error_text}")
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error(f"Failed to create reminder for {self._attr_name}: {status} - {error_text}")
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception creating reminder for {self._attr_name}: {e}")
             raise RuntimeError("Failed to create reminder") from e
@@ -586,12 +585,12 @@ class PersonTodoListEntity(CoordinatorEntity, TodoListEntity):
         
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(
-                f"{self._reminders_url}/{item.uid}",
-                json=reminder_data,
-                headers={"Content-Type": "application/json"},
-            ) as resp:
-                await _require_todo_status(resp, 200, f"update reminder {item.uid}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception updating reminder {item.uid} for {self._attr_name}: {e}")
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -604,8 +603,11 @@ class PersonTodoListEntity(CoordinatorEntity, TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error(f"Exception deleting reminders for {self._attr_name}: {e}")
             raise RuntimeError("Failed to delete reminder") from e
@@ -638,13 +640,7 @@ class RecentRemindersTodoList(CoordinatorEntity, TodoListEntity):
         }
     @property
     def todo_items(self):
-        return [TodoItem(
-            summary=r.get('title', 'Untitled'),
-            uid=str(r.get('id')),
-            status="completed" if r.get('completed') else "needs_action",
-            description=r.get('description') or '',
-            due=_deserialize_todo_due(r.get('due_date'))
-        ) for r in self._reminders]
+        return [_reminder_to_todo_item(reminder) for reminder in self._reminders]
 
     def _current_reminder(self, uid):
         return _find_reminder_by_uid(self._reminders, uid)
@@ -656,10 +652,13 @@ class RecentRemindersTodoList(CoordinatorEntity, TodoListEntity):
         reminder_data = _build_reminder_payload(item)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 201:
-                    _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, resp.status, await resp.text())
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, status, error_text)
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception creating reminder for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to create reminder") from e
@@ -670,11 +669,12 @@ class RecentRemindersTodoList(CoordinatorEntity, TodoListEntity):
         reminder_data = _build_reminder_payload(item, existing=existing)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(f"{self._reminders_url}/{item.uid}", json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    _LOGGER.error("Failed to update reminder %s for %s: %s - %s", item.uid, self._attr_name, resp.status, error_text)
-                    raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception updating reminder %s for %s: %s", item.uid, self._attr_name, e)
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -684,8 +684,11 @@ class RecentRemindersTodoList(CoordinatorEntity, TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception deleting reminders for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to delete reminder") from e
@@ -736,13 +739,7 @@ class UpcomingRemindersTodoList(CoordinatorEntity, TodoListEntity):
         }
     @property
     def todo_items(self):
-        return [TodoItem(
-            summary=r.get('title', 'Untitled'),
-            uid=str(r.get('id')),
-            status="completed" if r.get('completed') else "needs_action",
-            description=r.get('description') or '',
-            due=_deserialize_todo_due(r.get('due_date'))
-        ) for r in self._reminders]
+        return [_reminder_to_todo_item(reminder) for reminder in self._reminders]
 
     def _current_reminder(self, uid):
         return _find_reminder_by_uid(self._reminders, uid)
@@ -754,10 +751,13 @@ class UpcomingRemindersTodoList(CoordinatorEntity, TodoListEntity):
         reminder_data = _build_reminder_payload(item)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 201:
-                    _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, resp.status, await resp.text())
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, status, error_text)
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception creating reminder for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to create reminder") from e
@@ -768,11 +768,12 @@ class UpcomingRemindersTodoList(CoordinatorEntity, TodoListEntity):
         reminder_data = _build_reminder_payload(item, existing=existing)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(f"{self._reminders_url}/{item.uid}", json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    _LOGGER.error("Failed to update reminder %s for %s: %s - %s", item.uid, self._attr_name, resp.status, error_text)
-                    raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception updating reminder %s for %s: %s", item.uid, self._attr_name, e)
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -782,8 +783,11 @@ class UpcomingRemindersTodoList(CoordinatorEntity, TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception deleting reminders for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to delete reminder") from e
@@ -831,13 +835,7 @@ class RandomRemindersTodoList(TodoListEntity):
         }
     @property
     def todo_items(self):
-        return [TodoItem(
-            summary=r.get('title', 'Untitled'),
-            uid=str(r.get('id')),
-            status="completed" if r.get('completed') else "needs_action",
-            description=r.get('description') or '',
-            due=_deserialize_todo_due(r.get('due_date'))
-        ) for r in self._reminders]
+        return [_reminder_to_todo_item(reminder) for reminder in self._reminders]
 
     def _current_reminder(self, uid):
         return _find_reminder_by_uid(self._reminders, uid)
@@ -849,10 +847,13 @@ class RandomRemindersTodoList(TodoListEntity):
         reminder_data = _build_reminder_payload(item)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 201:
-                    _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, resp.status, await resp.text())
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, status, error_text)
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception creating reminder for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to create reminder") from e
@@ -863,11 +864,12 @@ class RandomRemindersTodoList(TodoListEntity):
         reminder_data = _build_reminder_payload(item, existing=existing)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(f"{self._reminders_url}/{item.uid}", json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    _LOGGER.error("Failed to update reminder %s for %s: %s - %s", item.uid, self._attr_name, resp.status, error_text)
-                    raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception updating reminder %s for %s: %s", item.uid, self._attr_name, e)
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -877,8 +879,11 @@ class RandomRemindersTodoList(TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception deleting reminders for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to delete reminder") from e
@@ -924,15 +929,19 @@ class PersonRandomRemindersTodoList(TodoListEntity):
             "manufacturer": "KeepUp Reminder",
             "model": "Person"
         }
+
+    @property
+    def extra_state_attributes(self):
+        """Expose the person identity for selectors matching this device model."""
+        return {
+            "keepup_filter_type": "person",
+            "keepup_id": self._person["id"],
+            "keepup_name": self._person["name"],
+        }
+
     @property
     def todo_items(self):
-        return [TodoItem(
-            summary=r.get('title', 'Untitled'),
-            uid=str(r.get('id')),
-            status="completed" if r.get('completed') else "needs_action",
-            description=r.get('description') or '',
-            due=_deserialize_todo_due(r.get('due_date'))
-        ) for r in self._reminders]
+        return [_reminder_to_todo_item(reminder) for reminder in self._reminders]
 
     def _current_reminder(self, uid):
         return _find_reminder_by_uid(self._reminders, uid)
@@ -946,10 +955,13 @@ class PersonRandomRemindersTodoList(TodoListEntity):
         )
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 201:
-                    _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, resp.status, await resp.text())
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, status, error_text)
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception creating reminder for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to create reminder") from e
@@ -960,11 +972,12 @@ class PersonRandomRemindersTodoList(TodoListEntity):
         reminder_data = _build_reminder_payload(item, existing=existing)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(f"{self._reminders_url}/{item.uid}", json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    _LOGGER.error("Failed to update reminder %s for %s: %s - %s", item.uid, self._attr_name, resp.status, error_text)
-                    raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception updating reminder %s for %s: %s", item.uid, self._attr_name, e)
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -974,8 +987,11 @@ class PersonRandomRemindersTodoList(TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception deleting reminders for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to delete reminder") from e
@@ -1021,14 +1037,17 @@ class TagRandomRemindersTodoList(TodoListEntity):
             "model": "Tag"
         }
     @property
+    def extra_state_attributes(self):
+        """Expose the tag identity for selectors matching this device model."""
+        return {
+            "keepup_filter_type": "tag",
+            "keepup_id": self._tag["id"],
+            "keepup_name": self._tag["name"],
+        }
+
+    @property
     def todo_items(self):
-        return [TodoItem(
-            summary=r.get('title', 'Untitled'),
-            uid=str(r.get('id')),
-            status="completed" if r.get('completed') else "needs_action",
-            description=r.get('description') or '',
-            due=_deserialize_todo_due(r.get('due_date'))
-        ) for r in self._reminders]
+        return [_reminder_to_todo_item(reminder) for reminder in self._reminders]
 
     def _current_reminder(self, uid):
         return _find_reminder_by_uid(self._reminders, uid)
@@ -1042,10 +1061,13 @@ class TagRandomRemindersTodoList(TodoListEntity):
         )
         try:
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 201:
-                    _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, resp.status, await resp.text())
-                    raise RuntimeError(f"Failed to create reminder: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=reminder_data,
+            )
+            if status != 201:
+                _LOGGER.error("Failed to create reminder for %s: %s - %s", self._attr_name, status, error_text)
+                raise RuntimeError(f"Failed to create reminder: HTTP {status}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception creating reminder for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to create reminder") from e
@@ -1056,11 +1078,12 @@ class TagRandomRemindersTodoList(TodoListEntity):
         reminder_data = _build_reminder_payload(item, existing=existing)
         try:
             session = async_get_clientsession(self.hass)
-            async with session.put(f"{self._reminders_url}/{item.uid}", json=reminder_data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    _LOGGER.error("Failed to update reminder %s for %s: %s - %s", item.uid, self._attr_name, resp.status, error_text)
-                    raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {resp.status}")
+            status, error_text = await _todo_write_request(
+                session, "put", f"{self._reminders_url}/{item.uid}", 200,
+                json_payload=reminder_data,
+            )
+            if status != 200:
+                raise RuntimeError(f"Failed to update reminder {item.uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception updating reminder %s for %s: %s", item.uid, self._attr_name, e)
             raise RuntimeError(f"Failed to update reminder {item.uid}") from e
@@ -1070,8 +1093,11 @@ class TagRandomRemindersTodoList(TodoListEntity):
         try:
             session = async_get_clientsession(self.hass)
             for uid in uids:
-                async with session.delete(f"{self._reminders_url}/{uid}") as resp:
-                    await _require_todo_status(resp, 204, f"delete reminder {uid}")
+                status, error_text = await _todo_write_request(
+                    session, "delete", f"{self._reminders_url}/{uid}", 204
+                )
+                if status != 204:
+                    raise RuntimeError(f"Failed to delete reminder {uid}: HTTP {status} - {error_text}")
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError) as e:
             _LOGGER.error("Exception deleting reminders for %s: %s", self._attr_name, e)
             raise RuntimeError("Failed to delete reminder") from e

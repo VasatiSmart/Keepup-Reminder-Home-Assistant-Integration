@@ -31,6 +31,7 @@ Calendar platform for KeepUp Reminder integration.
 Creates a calendar entity for each person in the backend.
 """
 import logging
+from typing import Any
 from .helpers import get_api_session as async_get_clientsession
 from datetime import date, datetime, timedelta, timezone
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent, CalendarEntityFeature
@@ -59,6 +60,31 @@ import dateutil.rrule
 from dateutil import tz
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _calendar_write_request(
+    session,
+    method,
+    url,
+    expected_status,
+    *,
+    json_payload=None,
+    read_json=False,
+) -> tuple[int, Any]:
+    """Send one calendar write and return its status plus response content."""
+    request_kwargs = {}
+    if json_payload is not None:
+        request_kwargs = {
+            "json": json_payload,
+            "headers": {"Content-Type": "application/json"},
+        }
+
+    async with getattr(session, method)(url, **request_kwargs) as response:
+        if response.status != expected_status:
+            return response.status, await response.text()
+        if read_json:
+            return response.status, await response.json()
+        return response.status, None
 
 # =============================================================================
 # HELPER FUNCTIONS FOR DATETIME HANDLING
@@ -313,16 +339,15 @@ class KeepUpPersonCalendar(CalendarEntity):
             }
             
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 201:
-                    result = await resp.json()
-                    # Refresh events after creation
-                    await self.async_update()
-                    return str(result.get('id'))
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to create reminder for {self._person['name']}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to create reminder: {error_text}")
+            status, result = await _calendar_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=data, read_json=True,
+            )
+            if status == 201:
+                await self.async_update()
+                return str(result.get('id'))
+            _LOGGER.error(f"Failed to create reminder for {self._person['name']}: {status} - {result}")
+            raise Exception(f"Failed to create reminder: {result}")
         except Exception as e:
             _LOGGER.error(f"Exception creating reminder for {self._person['name']}: {e}")
             raise
@@ -335,15 +360,14 @@ class KeepUpPersonCalendar(CalendarEntity):
             data = build_calendar_update_payload(event, self.hass.config.time_zone)
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.put(url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 200:
-                    # Refresh events after update
-                    await self.async_update()
-                    return True
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to update reminder {event_uid} for {self._person['name']}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to update reminder: {error_text}")
+            status, error_text = await _calendar_write_request(
+                session, "put", url, 200, json_payload=data,
+            )
+            if status == 200:
+                await self.async_update()
+                return True
+            _LOGGER.error(f"Failed to update reminder {event_uid} for {self._person['name']}: {status} - {error_text}")
+            raise Exception(f"Failed to update reminder: {error_text}")
         except Exception as e:
             _LOGGER.error(f"Exception updating reminder {event_uid} for {self._person['name']}: {e}")
             raise
@@ -355,15 +379,12 @@ class KeepUpPersonCalendar(CalendarEntity):
             reminder_id = reminder_id_from_event_uid(event_uid)
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.delete(url) as resp:
-                if resp.status == 204:
-                    # Refresh events after deletion
-                    await self.async_update()
-                    return True
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to delete reminder {event_uid} for {self._person['name']}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to delete reminder: {error_text}")
+            status, error_text = await _calendar_write_request(session, "delete", url, 204)
+            if status == 204:
+                await self.async_update()
+                return True
+            _LOGGER.error(f"Failed to delete reminder {event_uid} for {self._person['name']}: {status} - {error_text}")
+            raise Exception(f"Failed to delete reminder: {error_text}")
         except Exception as e:
             _LOGGER.error(f"Exception deleting reminder {event_uid} for {self._person['name']}: {e}")
             raise
@@ -454,14 +475,15 @@ class KeepUpAllRemindersCalendar(CalendarEntity):
             }
 
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 201:
-                    result = await resp.json()
-                    await self.async_update()
-                    return result
-                error_text = await resp.text()
-                _LOGGER.error(f"Failed to create reminder for All Reminders: {resp.status} - {error_text}")
-                raise Exception(f"Failed to create reminder: {error_text}")
+            status, result = await _calendar_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=data, read_json=True,
+            )
+            if status == 201:
+                await self.async_update()
+                return result
+            _LOGGER.error(f"Failed to create reminder for All Reminders: {status} - {result}")
+            raise Exception(f"Failed to create reminder: {result}")
         except Exception as e:
             _LOGGER.error(f"Exception creating reminder for All Reminders: {e}")
             raise
@@ -474,13 +496,14 @@ class KeepUpAllRemindersCalendar(CalendarEntity):
             data = build_calendar_update_payload(event, self.hass.config.time_zone)
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.put(url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 200:
-                    await self.async_update()
-                    return await resp.json()
-                error_text = await resp.text()
-                _LOGGER.error(f"Failed to update event {event_uid} for All Reminders: {resp.status} - {error_text}")
-                raise Exception(f"Failed to update event: {error_text}")
+            status, result = await _calendar_write_request(
+                session, "put", url, 200, json_payload=data, read_json=True,
+            )
+            if status == 200:
+                await self.async_update()
+                return result
+            _LOGGER.error(f"Failed to update event {event_uid} for All Reminders: {status} - {result}")
+            raise Exception(f"Failed to update event: {result}")
         except Exception as e:
             _LOGGER.error(f"Exception updating event {event_uid} for All Reminders: {e}")
             raise
@@ -492,13 +515,12 @@ class KeepUpAllRemindersCalendar(CalendarEntity):
             reminder_id = reminder_id_from_event_uid(event_uid)
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.delete(url) as resp:
-                if resp.status == 204:
-                    await self.async_update()
-                    return True
-                error_text = await resp.text()
-                _LOGGER.error(f"Failed to delete event {event_uid} for All Reminders: {resp.status} - {error_text}")
-                raise Exception(f"Failed to delete event: {error_text}")
+            status, error_text = await _calendar_write_request(session, "delete", url, 204)
+            if status == 204:
+                await self.async_update()
+                return True
+            _LOGGER.error(f"Failed to delete event {event_uid} for All Reminders: {status} - {error_text}")
+            raise Exception(f"Failed to delete event: {error_text}")
         except Exception as e:
             _LOGGER.error(f"Exception deleting event {event_uid} for All Reminders: {e}")
             raise
@@ -595,16 +617,15 @@ class KeepUpTagCalendar(CalendarEntity):
             }
             
             session = async_get_clientsession(self.hass)
-            async with session.post(self._reminders_url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 201:
-                    result = await resp.json()
-                    # Refresh events after creation
-                    await self.async_update()
-                    return result
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to create event for {self._attr_name}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to create event: {error_text}")
+            status, result = await _calendar_write_request(
+                session, "post", self._reminders_url, 201,
+                json_payload=data, read_json=True,
+            )
+            if status == 201:
+                await self.async_update()
+                return result
+            _LOGGER.error(f"Failed to create event for {self._attr_name}: {status} - {result}")
+            raise Exception(f"Failed to create event: {result}")
         except Exception as e:
             _LOGGER.error(f"Exception creating event for {self._attr_name}: {e}")
             raise
@@ -617,15 +638,14 @@ class KeepUpTagCalendar(CalendarEntity):
             data = build_calendar_update_payload(event, self.hass.config.time_zone)
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.put(url, json=data, headers={"Content-Type": "application/json"}) as resp:
-                if resp.status == 200:
-                    # Refresh events after update
-                    await self.async_update()
-                    return await resp.json()
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to update event {event_uid} for {self._attr_name}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to update event: {error_text}")
+            status, result = await _calendar_write_request(
+                session, "put", url, 200, json_payload=data, read_json=True,
+            )
+            if status == 200:
+                await self.async_update()
+                return result
+            _LOGGER.error(f"Failed to update event {event_uid} for {self._attr_name}: {status} - {result}")
+            raise Exception(f"Failed to update event: {result}")
         except Exception as e:
             _LOGGER.error(f"Exception updating event {event_uid} for {self._attr_name}: {e}")
             raise
@@ -639,15 +659,12 @@ class KeepUpTagCalendar(CalendarEntity):
             
             url = f"{self._reminders_url}/{reminder_id}"
             session = async_get_clientsession(self.hass)
-            async with session.delete(url) as resp:
-                if resp.status == 204:
-                    # Refresh events after deletion
-                    await self.async_update()
-                    return True
-                else:
-                    error_text = await resp.text()
-                    _LOGGER.error(f"Failed to delete event {event_uid} for {self._attr_name}: {resp.status} - {error_text}")
-                    raise Exception(f"Failed to delete event: {error_text}")
+            status, error_text = await _calendar_write_request(session, "delete", url, 204)
+            if status == 204:
+                await self.async_update()
+                return True
+            _LOGGER.error(f"Failed to delete event {event_uid} for {self._attr_name}: {status} - {error_text}")
+            raise Exception(f"Failed to delete event: {error_text}")
         except Exception as e:
             _LOGGER.error(f"Exception deleting event {event_uid} for {self._attr_name}: {e}")
             raise 
